@@ -5,10 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "vite build",
     "preview": "vite preview",
-    "build:static": "tsc -b && VITE_STATIC=true vite build",
-    "dev:static": "VITE_STATIC=true vite"
+    "build:static": "VITE_STATIC=true vite build",
+    "dev:static": "VITE_STATIC=true vite",
+    "typecheck": "tsc -b"
   },
   "dependencies": {
     "@noble/hashes": "^2.5.0",
