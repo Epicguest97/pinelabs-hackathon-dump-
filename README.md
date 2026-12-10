@@ -2,7 +2,9 @@
 
 Built at the **Pine Labs hackathon**. Merchants type questions in plain language ("why is yesterday's payout short?", "refund ₹500 on this order") and an LLM agent calls payment tools to answer them. It covers three workflows: **payment queries, refunds and settlement analysis**. It also includes HMAC-verified webhooks, fraud scoring, role-based access control and asynchronous notifications.
 
-**Live demo:** _add your Render URL here_. Sign in with one click as admin, analyst or viewer.
+**Live demo:** https://epicguest97.github.io/pinelabs-hackathon-dump-/ (sign in with one click as admin, analyst or viewer)
+
+The live demo has **no server**. The backend modules in `src/` are bundled into the page and run in your browser: payment logic, HMAC verification, the webhook handler, fraud rules, RBAC and the notification queue. Each visitor gets a private copy of the data. The same code also runs as a normal Express server; see [Run locally](#run-locally).
 
 **Stack:** TypeScript · Node.js · Express · React 19 · Vite · LangChain · AWS Bedrock (Claude 3.5 Sonnet) · Pine Labs Plural API · JWT · Server-Sent Events
 
@@ -63,7 +65,7 @@ npm run build        # builds the React UI into src/ui/dist
 npm start            # http://localhost:3001
 ```
 
-For development, run `npm run dev` (API with hot reload) and `npm run dev:ui` (Vite on :5173, which proxies `/api`).
+For development, run `npm run dev` (API with hot reload) and `npm run dev:ui` (Vite on :5173, which proxies `/api`). To work on the no-server version, run `npm run dev:static`.
 
 ```bash
 npm test             # unit tests: HMAC verification, fraud rules, RBAC, refunds/settlements
@@ -81,7 +83,9 @@ curl -i localhost:3001/webhook/pinelabs -H "X-Pine-Signature: $SIG" -d "${BODY/4
 
 ## Deploy
 
-[`render.yaml`](render.yaml) deploys the whole app as one free web service. On Render, choose **New → Blueprint** and select this repo. Every environment variable is optional; see [`.env.example`](.env.example). Set the AWS and Pine Labs variables to switch the agent and LLM fraud scoring back on.
+**Static demo (no server):** [`.github/workflows/pages.yml`](.github/workflows/pages.yml) builds the site and publishes it to GitHub Pages on every push to `main`. In the browser build, [`src/ui/src/static/backend.ts`](src/ui/src/static/backend.ts) answers the `/api` routes by calling the backend modules directly. Node's `crypto` and `Buffer` are swapped for browser equivalents in [`node-crypto.ts`](src/ui/src/static/node-crypto.ts). To build it yourself, run `npm run build:static`.
+
+**With a server:** [`render.yaml`](render.yaml) deploys the Express app as one web service. On Render, choose **New → Blueprint** and select this repo. Every environment variable is optional; see [`.env.example`](.env.example). Set the AWS and Pine Labs variables to switch the agent and LLM fraud scoring back on.
 
 ## Project layout
 
@@ -95,5 +99,6 @@ src/
   routes/         Express routers
   demo/           webhook simulator and data reset
   ui/             React + Vite dashboard
+    src/static/   in-browser backend + Node shims for the no-server build
 docs/             original hackathon brief and Pine Labs API notes
 ```

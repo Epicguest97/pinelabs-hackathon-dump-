@@ -52,11 +52,19 @@ export default function Login({ onLogin, status }: { onLogin: (token: string, s:
           assistant could do runs here against a simulated Pine Labs account, with the original
           webhook verification, fraud scoring, access control and notification pipeline.
         </p>
+        {status?.runtime === 'browser' && (
+          <p>
+            This copy has no server. The backend code from the repository (payment logic, signature checks, fraud rules,
+            access control, notification queue) is compiled into the page and runs locally. Your data is private to this
+            tab and resets when you reload.
+          </p>
+        )}
         {status && (
           <dl className="status-list">
             <div><dt>AI chat (Bedrock)</dt><dd className={status.bedrock === 'live' ? 'ok' : 'off'}>{status.bedrock}</dd></div>
             <div><dt>Pine Labs API</dt><dd className={status.pineLabs === 'live' ? 'ok' : 'sim'}>{status.pineLabs}</dd></div>
             <div><dt>Fraud scoring</dt><dd className="ok">{status.fraudScoring}</dd></div>
+            {status.runtime === 'browser' && <div><dt>Backend</dt><dd className="sim">running in your browser</dd></div>}
           </dl>
         )}
       </section>

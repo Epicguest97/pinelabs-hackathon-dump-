@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { api, getToken, setToken, ApiError } from './api';
+import { api, getToken, setToken, openLiveFeed, ApiError } from './api';
 import type { Delivery, FraudAlert, Notification, Session, Status } from './types';
 import Login from './pages/Login';
 import Overview from './pages/Overview';
@@ -55,20 +55,20 @@ function useLiveFeed(enabled: boolean, onNotification: (n: Notification) => void
 
   useEffect(() => {
     if (!enabled) return;
-    const es = new EventSource(`/api/notifications/stream?token=${encodeURIComponent(getToken() ?? '')}`);
-    es.addEventListener('ready', () => setConnected(true));
-    es.addEventListener('notification', (e) => {
-      const n = JSON.parse((e as MessageEvent).data) as Notification;
-      setNotifications((prev) => [n, ...prev].slice(0, 50));
-      onNotification(n);
+    return openLiveFeed({
+      ready: () => setConnected(true),
+      error: () => setConnected(false),
+      notification: (raw) => {
+        const n = raw as Notification;
+        setNotifications((prev) => [n, ...prev].slice(0, 50));
+        onNotification(n);
+      },
+      delivery: (raw) => {
+        const d = raw as Delivery;
+        setDeliveries((prev) => ({ ...prev, [d.id]: d }));
+      },
+      alert: () => setAlertTick((t) => t + 1),
     });
-    es.addEventListener('delivery', (e) => {
-      const d = JSON.parse((e as MessageEvent).data) as Delivery;
-      setDeliveries((prev) => ({ ...prev, [d.id]: d }));
-    });
-    es.addEventListener('alert', () => setAlertTick((t) => t + 1));
-    es.onerror = () => setConnected(false);
-    return () => es.close();
   }, [enabled, onNotification]);
 
   return { notifications, deliveries, alertTick, connected };

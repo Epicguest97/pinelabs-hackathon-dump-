@@ -8,7 +8,9 @@
     "build": "npm install --prefix src/ui --include=dev --no-audit --no-fund && npm run build --prefix src/ui",
     "start": "tsx src/server.ts",
     "typecheck": "tsc -p . && tsc -p src/ui --noEmit",
-    "test": "tsx --test src/**/*.test.ts"
+    "test": "tsx --test src/**/*.test.ts",
+    "build:static": "npm install --prefix src/ui --include=dev --no-audit --no-fund && npm run build:static --prefix src/ui",
+    "dev:static": "npm run dev:static --prefix src/ui"
   },
   "dependencies": {
     "@aws-crypto/sha256-js": "^5.2.0",

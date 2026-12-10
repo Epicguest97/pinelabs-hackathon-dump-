@@ -34,4 +34,4 @@ export interface Delivery {
   lastError?: string; createdAt: string; deliveredAt?: string; latencyMs?: number;
 }
 
-export interface Status { bedrock: string; pineLabs: string; fraudScoring: string; outboundWebhook: string }
+export interface Status { bedrock: string; pineLabs: string; fraudScoring: string; outboundWebhook: string; runtime?: 'browser' }
