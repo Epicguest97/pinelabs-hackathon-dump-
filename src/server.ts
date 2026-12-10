@@ -1,49 +1,66 @@
 // server.ts
 // Main Express server. Entry point for the entire backend.
 //
-// Run with:  npm run dev          (development, hot reload)
-//            npm run build && npm start  (production)
+// Run with:  npm run dev   (development, hot reload)
+//            npm start     (production — also serves the built React UI)
 //
 // Registers:
-//   - /api/*          → apiRouter (chat, alerts, health)
-//   - /webhook/pinelabs → webhookHandler (Pine Labs events)
-//   - Static files from ui/dist in production
+//   - /webhook/pinelabs     → webhookHandler (raw body, HMAC verified)
+//   - /api/auth/*           → login / current user
+//   - /api/payments/*       → orders, refunds, settlements (RBAC guarded)
+//   - /api/notifications/*  → notification feed, delivery log, SSE stream
+//   - /api/demo/*           → webhook simulator, reset, audit log
+//   - /api/*                → chat, alerts, health
+//   - static UI from src/ui/dist when built
 
 import 'dotenv/config';
+import path from 'path';
+import fs from 'fs';
 import express from 'express';
 import cors from 'cors';
 
+import { config } from './config';
 import { apiRouter } from './routes/api';
+import { authRouter } from './routes/auth';
+import { paymentsRouter } from './routes/payments';
+import { notificationsRouter } from './routes/notifications';
+import { demoRouter } from './routes/demo';
 import { webhookHandler } from './webhook/handler';
-import { purgeExpiredSessions } from './agent/memory';
+import { resetDemo } from './demo/seed';
+import { loadMemory } from './lazy';
 
 const app = express();
-const PORT = parseInt(process.env.PORT ?? '3001', 10);
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
 
 // ─── CORS ─────────────────────────────────────────────────────────────────────
-// In dev, allow requests from the Vite dev server (port 5173)
-// In production, lock this down to your actual frontend domain
+// In production the UI is served from this same origin, so CORS only matters in dev.
 app.use(cors({
-  origin: process.env.NODE_ENV === 'production'
-    ? process.env.FRONTEND_URL
+  origin: config.isProduction
+    ? config.frontendUrl ?? false
     : ['http://localhost:5173', 'http://localhost:3000'],
   credentials: true,
 }));
 
 // ─── IMPORTANT: Webhook route MUST come before express.json() ────────────────
 // The webhook handler needs the raw body buffer for signature verification.
-// express.raw() captures it as a Buffer without parsing.
-app.post(
-  '/webhook/pinelabs',
-  express.raw({ type: '*/*', limit: '1mb' }),
-  webhookHandler
-);
+app.post('/webhook/pinelabs', express.raw({ type: '*/*', limit: '1mb' }), webhookHandler);
 
-// ─── JSON body parser for all other routes ────────────────────────────────────
 app.use(express.json({ limit: '512kb' }));
 
 // ─── API routes ───────────────────────────────────────────────────────────────
+app.use('/api/auth', authRouter);
+app.use('/api/payments', paymentsRouter);
+app.use('/api/notifications', notificationsRouter);
+app.use('/api/demo', demoRouter);
 app.use('/api', apiRouter);
+
+// ─── Static UI (production build) ─────────────────────────────────────────────
+const uiDist = path.join(__dirname, 'ui', 'dist');
+if (fs.existsSync(uiDist)) {
+  app.use(express.static(uiDist));
+  app.get(/^\/(?!api|webhook).*/, (_req, res) => res.sendFile(path.join(uiDist, 'index.html')));
+}
 
 // ─── 404 handler ──────────────────────────────────────────────────────────────
 app.use((_req, res) => {
@@ -57,19 +74,24 @@ app.use((err: Error, _req: express.Request, res: express.Response, _next: expres
 });
 
 // ─── Start server ─────────────────────────────────────────────────────────────
-app.listen(PORT, () => {
-  console.log(`[server] Running on http://localhost:${PORT}`);
-  console.log(`[server] Pine Labs env: ${process.env.PINE_ENV ?? 'UAT'}`);
-  console.log(`[server] Bedrock model: ${process.env.BEDROCK_MODEL_ID ?? 'default'}`);
-  console.log(`[server] Webhook endpoint: POST /webhook/pinelabs`);
-});
+resetDemo();
 
-// ─── Purge stale sessions every 10 minutes ────────────────────────────────────
-setInterval(() => {
-  const purged = purgeExpiredSessions();
-  if (purged > 0) {
-    console.log(`[memory] Purged ${purged} expired sessions`);
+if (require.main === module) {
+  app.listen(config.port, () => {
+    console.log(`[server] Running on http://localhost:${config.port}`);
+    console.log(`[server] Bedrock: ${config.bedrockEnabled ? config.bedrockModelId : 'offline (demo mode, rule-based fraud scoring)'}`);
+    console.log(`[server] Pine Labs: ${config.pineLabsEnabled ? 'live API' : 'simulated provider'}`);
+    console.log(`[server] Webhook endpoint: POST /webhook/pinelabs`);
+  });
+
+  // Purge stale agent chat sessions every 10 minutes (only when the agent is enabled)
+  if (config.bedrockEnabled) {
+    setInterval(async () => {
+      const { purgeExpiredSessions } = await loadMemory();
+      const purged = purgeExpiredSessions();
+      if (purged > 0) console.log(`[memory] Purged ${purged} expired sessions`);
+    }, 10 * 60 * 1000);
   }
-}, 10 * 60 * 1000);
+}
 
 export default app;

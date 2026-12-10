@@ -1,43 +1,51 @@
 // routes/api.ts
-// All HTTP API routes consumed by the frontend.
+// Core HTTP API routes consumed by the frontend.
 //
-// POST /api/chat           — Send a message to the agent, get a reply
-// DELETE /api/chat/:id     — Clear a session's conversation history
-// GET  /api/alerts         — Get fraud alerts for a merchant
-// POST /api/alerts/:id/ack — Acknowledge (mark as read) a fraud alert
-// GET  /api/health         — Health check (used by load balancer / deployment check)
+// POST   /api/chat           — Send a message to the agent, get a reply (requires Bedrock)
+// DELETE /api/chat/:id       — Clear a session's conversation history
+// GET    /api/alerts         — Get fraud alerts for the caller's merchant
+// POST   /api/alerts/:id/ack — Acknowledge (mark as read) a fraud alert
+// GET    /api/health         — Health check (used by load balancer / deployment check)
+//
+// The agent module (LangChain + Bedrock) is imported lazily so the server runs
+// without AWS credentials; in that mode /api/chat responds 503.
 
 import { Router } from 'express';
 import { v4 as uuidv4 } from 'uuid';
 
-import { runAgent } from '../agent/index';
-import { clearSession, activeSessionCount } from '../agent/memory';
+import { config } from '../config';
+import { requireAuth, requirePermission } from '../auth/middleware';
+import { recordAudit } from '../auth/audit';
 import { getAlerts, acknowledgeAlert, unacknowledgedAlertCount } from '../db/store';
+import { loadAgent, loadMemory } from '../lazy';
 import type { ChatRequest, ApiResponse, ChatResponse } from '../shared/types';
 
 export const apiRouter = Router();
 
+const AGENT_OFFLINE =
+  'The AI assistant ran on AWS Bedrock credits provided for the hackathon, which have since expired. ' +
+  'Every workflow it orchestrated (payment queries, refunds, settlement analysis) is available from the dashboard.';
+
 // ─── POST /api/chat ───────────────────────────────────────────────────────────
-// The core endpoint. Frontend sends a message, gets back an agent reply.
-//
-// Body: { sessionId: string, merchantId: string, message: string }
-// Response: ChatResponse
+// Body: { sessionId: string, message: string }
 
-apiRouter.post('/chat', async (req, res) => {
-  const { sessionId, merchantId, message } = req.body as Partial<ChatRequest>;
+apiRouter.post('/chat', requireAuth, async (req, res) => {
+  if (!config.bedrockEnabled) {
+    res.status(503).json({ success: false, error: AGENT_OFFLINE, code: 'AGENT_OFFLINE' });
+    return;
+  }
 
+  const { sessionId, message } = req.body as Partial<ChatRequest>;
   if (!message || typeof message !== 'string' || message.trim().length === 0) {
     const err: ApiResponse<never> = { success: false, error: 'message is required' };
     res.status(400).json(err);
     return;
   }
 
-  // If no sessionId provided, create one (first message in a new conversation)
   const sid = sessionId || uuidv4();
-  const mid = merchantId || 'DEMO_MERCHANT'; // fallback for hackathon demo
-
   try {
-    const result = await runAgent(sid, mid, message.trim());
+    const { runAgent } = await loadAgent();
+    const result = await runAgent(sid, req.user!.merchantId, message.trim(), req.user!.role);
     const ok: ApiResponse<ChatResponse & { sessionId: string }> = {
       success: true,
       data: { ...result, sessionId: sid },
@@ -45,57 +53,60 @@ apiRouter.post('/chat', async (req, res) => {
     res.json(ok);
   } catch (err) {
     console.error('[api/chat] Agent error:', err);
-    const error: ApiResponse<never> = {
-      success: false,
-      error: 'The agent encountered an error. Please try again.',
-    };
-    res.status(500).json(error);
+    res.status(500).json({ success: false, error: 'The agent encountered an error. Please try again.' });
   }
 });
 
 // ─── DELETE /api/chat/:sessionId ──────────────────────────────────────────────
-// Clear conversation history for a session (user clicks "New chat")
 
-apiRouter.delete('/chat/:sessionId', (req, res) => {
-  clearSession(req.params.sessionId);
+apiRouter.delete('/chat/:sessionId', requireAuth, async (req, res) => {
+  if (config.bedrockEnabled) {
+    const { clearSession } = await loadMemory();
+    clearSession(req.params.sessionId);
+  }
   res.json({ success: true, data: { cleared: true } });
 });
 
 // ─── GET /api/alerts ─────────────────────────────────────────────────────────
-// Fetch fraud alerts. Polled by the frontend every 30s.
-// Query param: ?merchantId=XXX&unread=true
+// Query param: ?unread=true. Merchant scope comes from the authenticated user.
 
-apiRouter.get('/alerts', async (req, res) => {
-  const merchantId = (req.query.merchantId as string) || 'DEMO_MERCHANT';
+apiRouter.get('/alerts', requireAuth, requirePermission('alerts:read'), async (req, res) => {
+  const merchantId = req.user!.merchantId;
   const onlyUnread = req.query.unread === 'true';
-
   try {
     const alerts = await getAlerts(merchantId, onlyUnread);
     const unreadCount = await unacknowledgedAlertCount(merchantId);
     res.json({ success: true, data: { alerts, unreadCount } });
-  } catch (err) {
+  } catch {
     res.status(500).json({ success: false, error: 'Failed to fetch alerts' });
   }
 });
 
 // ─── POST /api/alerts/:id/ack ─────────────────────────────────────────────────
-// Mark a fraud alert as acknowledged
 
-apiRouter.post('/alerts/:id/ack', async (req, res) => {
-  const ok = await acknowledgeAlert(req.params.id);
-  if (!ok) {
+apiRouter.post('/alerts/:id/ack', requireAuth, requirePermission('alerts:ack'), async (req, res) => {
+  const alerts = await getAlerts(req.user!.merchantId);
+  if (!alerts.some((a) => a.id === req.params.id)) {
     res.status(404).json({ success: false, error: 'Alert not found' });
     return;
   }
+  await acknowledgeAlert(req.params.id, req.user!.email);
+  recordAudit({ actor: req.user!.email, role: req.user!.role, action: 'ALERT_ACK', outcome: 'ALLOWED', detail: req.params.id });
   res.json({ success: true, data: { acknowledged: true } });
 });
 
 // ─── GET /api/health ─────────────────────────────────────────────────────────
 
-apiRouter.get('/health', (_req, res) => {
+apiRouter.get('/health', async (_req, res) => {
+  let activeSessions = 0;
+  if (config.bedrockEnabled) {
+    const { activeSessionCount } = await loadMemory();
+    activeSessions = activeSessionCount();
+  }
   res.json({
     status: 'ok',
-    activeSessions: activeSessionCount(),
+    mode: config.bedrockEnabled ? 'full' : 'demo',
+    activeSessions,
     timestamp: new Date().toISOString(),
   });
 });

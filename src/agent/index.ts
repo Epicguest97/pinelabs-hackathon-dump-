@@ -27,6 +27,15 @@ import { SYSTEM_PROMPT } from './prompt';
 import { customTools } from './tools';
 import { getOrCreateMemory } from './memory';
 import type { ChatResponse } from '../shared/types';
+import { hasPermission, type Role, type Permission } from '../auth/rbac';
+
+// Tools that move money or change order state are only offered to roles allowed to use them,
+// so the LLM can't be talked into calling them on behalf of a read-only user.
+const TOOL_PERMISSIONS: Record<string, Permission> = {
+  createRefund: 'refunds:create',
+  cancelOrder: 'orders:cancel',
+  createOrder: 'orders:cancel',
+};
 
 // Initialise the Pine Labs toolkit once (it manages its own auth token refresh)
 const pinelabs = new PinelabsAgentToolkit(
@@ -46,17 +55,20 @@ const allTools = [...pinelabs.getTools(), ...customTools];
  * @param sessionId  - Identifies the browser session (use a UUID stored in frontend)
  * @param merchantId - The Pine Labs merchant ID (for scoping DB queries)
  * @param userMessage - The raw text the merchant typed
+ * @param role       - Caller's RBAC role; mutating tools are withheld from roles without permission
  * @returns ChatResponse with the agent's reply and metadata
  */
 export async function runAgent(
   sessionId: string,
   merchantId: string,
-  userMessage: string
+  userMessage: string,
+  role: Role = 'viewer'
 ): Promise<ChatResponse> {
   const startTime = Date.now();
 
   // 1. Get this session's memory
   const memory = getOrCreateMemory(sessionId);
+  const tools = allTools.filter((t) => !TOOL_PERMISSIONS[t.name] || hasPermission(role, TOOL_PERMISSIONS[t.name]));
 
   // 2. Build the Bedrock LLM
   const llm = new BedrockChat({
@@ -80,12 +92,12 @@ export async function runAgent(
   ]);
 
   // 4. Create the agent
-  const agent = await createOpenAIFunctionsAgent({ llm, tools: allTools, prompt });
+  const agent = await createOpenAIFunctionsAgent({ llm, tools, prompt });
 
   // 5. Create the executor with memory
   const executor = new AgentExecutor({
     agent,
-    tools: allTools,
+    tools,
     memory,
     maxIterations: 5, // Prevent infinite tool-calling loops
     returnIntermediateSteps: true, // Lets us report which tools were used

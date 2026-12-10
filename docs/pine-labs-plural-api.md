@@ -17,8 +17,8 @@ Endpoint: POST https://pluraluat.v2.pinepg.in/api/auth/v1/token
 
 Headers: Content-Type: application/json accept: application/json
 
-Request Body: { "client_id": "199a1334-f718-459a-8b52-82b8e4d4c105",
-"client_secret": "08066eb93ee04ea9a5b087498c81feeb", "grant_type":
+Request Body: { "client_id": "<PINE_CLIENT_ID>",
+"client_secret": "<PINE_CLIENT_SECRET>", "grant_type":
 "client_credentials" }
 
 Output Handling: - Extract the access_token from the response. - Use

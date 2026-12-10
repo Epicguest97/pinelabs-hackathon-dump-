@@ -65,10 +65,10 @@ export async function getAlerts(
 /**
  * Mark an alert as acknowledged (merchant has seen it).
  */
-export async function acknowledgeAlert(alertId: string): Promise<boolean> {
+export async function acknowledgeAlert(alertId: string, by?: string): Promise<boolean> {
   const alert = alertStore.get(alertId);
   if (!alert) return false;
-  alertStore.set(alertId, { ...alert, acknowledged: true });
+  alertStore.set(alertId, { ...alert, acknowledged: true, acknowledgedBy: by });
   return true;
 }
 
@@ -80,4 +80,21 @@ export async function unacknowledgedAlertCount(merchantId: string): Promise<numb
   return Array.from(alertStore.values()).filter(
     (a) => a.merchantId === merchantId && !a.acknowledged
   ).length;
+}
+
+// ─── Demo seeding ─────────────────────────────────────────────────────────────
+
+/** Clear all transactions/alerts and seed fraud-scoring history from the payment store. */
+export function resetStore(seed: Transaction[] = []): void {
+  transactionStore.clear();
+  alertStore.clear();
+  for (const t of seed) {
+    const list = transactionStore.get(t.merchantId) ?? [];
+    list.push(t);
+    transactionStore.set(t.merchantId, list);
+  }
+  for (const [k, list] of transactionStore) {
+    list.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    transactionStore.set(k, list.slice(-100));
+  }
 }
