@@ -20,7 +20,7 @@ export interface FraudLLMModule {
   scoreFraudWithLLM(event: PineEvent): Promise<FraudScore>;
 }
 
-const load = <T>(specifier: string): Promise<T> => import(specifier) as Promise<T>;
+const load = <T>(specifier: string): Promise<T> => import(/* @vite-ignore */ specifier) as Promise<T>;
 
 export const loadAgent = () => load<AgentModule>('./agent/index');
 export const loadMemory = () => load<MemoryModule>('./agent/memory');
