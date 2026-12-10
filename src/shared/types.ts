@@ -23,6 +23,10 @@ export interface FraudAlert {
   currency: string;
   createdAt: string; // ISO 8601
   acknowledged: boolean;
+  acknowledgedBy?: string;
+  orderId?: string;
+  eventType?: string;
+  scoredBy?: 'bedrock-llm' | 'rule-engine';
 }
 
 // ─── Pine Labs Event shapes (from webhooks) ──────────────────────────────────

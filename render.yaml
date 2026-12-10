@@ -1,0 +1,16 @@
+# One-click deploy on Render (free plan): New → Blueprint → pick this repo.
+services:
+  - type: web
+    name: merchant-copilot
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: JWT_SECRET
+        generateValue: true
+      - key: PINE_WEBHOOK_SECRET
+        generateValue: true
